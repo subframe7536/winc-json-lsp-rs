@@ -2,7 +2,7 @@
   "$schema": "https://winc.si/schema/plugin.schema.json",
   "manifestVersion": 1,
   "type": "declarative",
-  "id": "subframe7536.winc-json-lsp-rs",
+  "id": "subframe7536.json-lsp-rs",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
   "version": "0.1.0",

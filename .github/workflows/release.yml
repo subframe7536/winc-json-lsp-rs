@@ -105,14 +105,14 @@ jobs:
       - name: Package Winc plugin ZIP
         run: |
           cd plugin
-          zip -r ../winc-json-lsp-plugin.zip .
+          zip -r ../json-lsp-rs.zip .
           cd ..
 
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
         with:
-          name: winc-json-lsp-plugin.zip
-          path: winc-json-lsp-plugin.zip
+          name: json-lsp-rs.zip
+          path: json-lsp-rs.zip
 
   release:
     needs: [build, package-plugin]

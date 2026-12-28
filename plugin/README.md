@@ -1,4 +1,4 @@
-# JSON / JSONC LSP (Rust) for Winc
+# json-lsp-rs
 
 Declarative Winc plugin backed by `winc-json-lsp`, a pure-Rust JSON / JSONC language server with zero Node.js dependency.
 

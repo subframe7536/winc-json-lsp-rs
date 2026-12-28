@@ -1,5 +1,5 @@
 {
-  "plugin.name": "JSON / JSONC 语言服务（Rust）",
+  "plugin.name": "json-lsp-rs",
   "plugin.description": "基于纯 Rust 的轻量级 JSON / JSONC 语言服务器，支持 JSON Schema 校验、补全、悬停提示与格式化，无需 Node.js。",
   "requires.winc_json_lsp": "需要在 PATH 中安装 winc-json-lsp。可从 GitHub Releases 下载预编译二进制或通过 cargo 安装。"
 }

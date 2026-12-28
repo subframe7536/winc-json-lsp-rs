@@ -1,4 +1,4 @@
-# Winc JSON / JSONC 语言服务（Rust）
+# json-lsp-rs
 
 基于纯 Rust 语言服务器 `winc-json-lsp` 的 Winc 声明式插件，零 Node.js 依赖，常驻内存低。
 
