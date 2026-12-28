@@ -65,6 +65,18 @@ fn validate_node(
     ref_chain: &HashSet<String>,
     regex_cache: &mut RegexCache,
 ) {
+    validate_node_opts(node, source, schema, errors, ref_chain, regex_cache, true);
+}
+
+fn validate_node_opts(
+    node: Node<'_>,
+    source: &[u8],
+    schema: &Arc<JsonSchema>,
+    errors: &mut Vec<ValidationError>,
+    ref_chain: &HashSet<String>,
+    regex_cache: &mut RegexCache,
+    check_unknown: bool,
+) {
     // Handle $ref: only clone the chain when we actually encounter a $ref.
     if let Some(ref reference) = schema.reference {
         if ref_chain.contains(reference) {
@@ -72,10 +84,10 @@ fn validate_node(
         }
         let mut chain = ref_chain.clone();
         chain.insert(reference.clone());
-        validate_node_inner(node, source, schema, errors, &chain, regex_cache);
+        validate_node_inner(node, source, schema, errors, &chain, regex_cache, check_unknown);
         return;
     }
-    validate_node_inner(node, source, schema, errors, ref_chain, regex_cache);
+    validate_node_inner(node, source, schema, errors, ref_chain, regex_cache, check_unknown);
 }
 
 fn validate_node_inner(
@@ -85,6 +97,7 @@ fn validate_node_inner(
     errors: &mut Vec<ValidationError>,
     ref_chain: &HashSet<String>,
     regex_cache: &mut RegexCache,
+    check_unknown: bool,
 ) {
     // Deprecation warning.
     if schema.deprecated {
@@ -147,7 +160,7 @@ fn validate_node_inner(
     match node.kind() {
         kinds::STRING => validate_string(node, source, schema, errors, regex_cache),
         kinds::NUMBER => validate_number(node, source, schema, errors),
-        kinds::OBJECT => validate_object(node, source, schema, errors, ref_chain, regex_cache),
+        kinds::OBJECT => validate_object(node, source, schema, errors, ref_chain, regex_cache, check_unknown),
         kinds::ARRAY => validate_array(node, source, schema, errors, ref_chain, regex_cache),
         _ => {}
     }
@@ -440,6 +453,7 @@ fn validate_object(
     errors: &mut Vec<ValidationError>,
     ref_chain: &HashSet<String>,
     regex_cache: &mut RegexCache,
+    check_unknown: bool,
 ) {
     let mut cursor = node.walk();
     let pairs = tree::object_pairs(node, &mut cursor);
@@ -587,7 +601,7 @@ fn validate_object(
     // Warn about unknown properties when the schema declares known properties
     // but does not have an additionalProperties constraint (which is already
     // handled above). This replaces the old separate-pass warn_unknown_properties.
-    if schema.additional_properties.is_none() && schema_has_known_properties(schema) {
+    if check_unknown && schema.additional_properties.is_none() && schema_has_known_properties(schema) {
         for pair in &pairs {
             let key_node = match pair.child_by_field_name("key") {
                 Some(k) => k,
@@ -597,7 +611,7 @@ fn validate_object(
                 Some(k) => k,
                 None => continue,
             };
-            if !schema_knows_property(schema, &key_str, regex_cache) {
+            if key_str != "$schema" && !schema_knows_property(schema, &key_str, regex_cache) {
                 errors.push(ValidationError {
                     start_byte: key_node.start_byte(),
                     end_byte: key_node.end_byte(),
@@ -734,7 +748,7 @@ fn validate_composition(
     regex_cache: &mut RegexCache,
 ) {
     for sub in &schema.all_of {
-        validate_node(node, source, sub, errors, ref_chain, regex_cache);
+        validate_node_opts(node, source, sub, errors, ref_chain, regex_cache, false);
     }
 
     if !schema.any_of.is_empty() {
