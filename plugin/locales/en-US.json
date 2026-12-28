@@ -1,0 +1,5 @@
+{
+  "plugin.name": "JSON / JSONC LSP (Rust)",
+  "plugin.description": "Lightweight pure-Rust JSON and JSONC language server with JSON Schema validation, completion, hover, and formatting. Zero Node.js required.",
+  "requires.winc_json_lsp": "winc-json-lsp is required in PATH. Download a prebuilt binary from GitHub Releases or install with cargo."
+}
