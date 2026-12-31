@@ -26,13 +26,9 @@ jobs:
             archive: winc-json-lsp-aarch64-linux.tar.gz
             bin: winc-json-lsp
             format: tar.gz
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            archive: winc-json-lsp-x86_64-macos.tar.gz
-            bin: winc-json-lsp
-            format: tar.gz
           - target: aarch64-apple-darwin
-            os: macos-latest
+            # Cross-compiled on Linux; hosted macOS runners are often unavailable.
+            os: ubuntu-24.04
             archive: winc-json-lsp-aarch64-macos.tar.gz
             bin: winc-json-lsp
             format: tar.gz
@@ -78,8 +74,23 @@ jobs:
           echo "OPENSSL_INCLUDE_DIR=/usr/include" >> "$GITHUB_ENV"
           echo "OPENSSL_LIB_DIR=/usr/lib/aarch64-linux-gnu" >> "$GITHUB_ENV"
 
+      - name: Set up Apple cross-compilation toolchain
+        if: endsWith(matrix.target, '-apple-darwin')
+        uses: ShintoKosei/apple-cross-action/actions/setup@v2
+        with:
+          accept-apple-sdk-license: "true"
+          deployment-target: "11.0"
+
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Ad-hoc sign and verify macOS binary
+        if: endsWith(matrix.target, '-apple-darwin')
+        run: |
+          bin=target/${{ matrix.target }}/release/${{ matrix.bin }}
+          file "$bin"
+          codesign -f -s - "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
 
       - name: Package (tar.gz)
         if: matrix.format == 'tar.gz'
@@ -143,7 +154,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is not covered: the binaries are cross-compiled and no macOS runner is used.
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
 
     steps:

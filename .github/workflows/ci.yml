@@ -10,7 +10,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -21,6 +21,27 @@ jobs:
 
       - name: Run cargo test
         run: cargo test
+
+  # Hosted macOS runners are often unavailable, so macOS is checked by
+  # cross-compiling on Linux instead of running the tests natively.
+  macos-cross-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin
+
+      - name: Set up Apple cross-compilation toolchain
+        uses: ShintoKosei/apple-cross-action/actions/setup@v2
+        with:
+          accept-apple-sdk-license: "true"
+          deployment-target: "11.0"
+
+      - name: Build tests and binary
+        run: cargo build --all-targets --target aarch64-apple-darwin
 
   plugin-check:
     runs-on: ubuntu-latest
