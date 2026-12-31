@@ -11,15 +11,18 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            # Pinned so the binary links against an older glibc and the arm64 apt sources match the runner.
+            os: ubuntu-24.04
             archive: winc-json-lsp-x86_64-linux.tar.gz
             bin: winc-json-lsp
             format: tar.gz
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            # Pinned so the binary links against an older glibc and the arm64 apt sources match the runner.
+            os: ubuntu-24.04
             archive: winc-json-lsp-aarch64-linux.tar.gz
             bin: winc-json-lsp
             format: tar.gz
@@ -66,7 +69,8 @@ jobs:
             sudo sed -i 's/^Types: /Architectures: amd64\n&/' /etc/apt/sources.list.d/ubuntu.sources
           fi
           # Add arm64 sources pointing to ports.ubuntu.com
-          printf 'Types: deb\nURIs: http://ports.ubuntu.com/\nSuites: noble noble-updates noble-security\nComponents: main restricted universe\nArchitectures: arm64\n' | sudo tee /etc/apt/sources.list.d/arm64.sources
+          . /etc/os-release
+          printf 'Types: deb\nURIs: http://ports.ubuntu.com/\nSuites: %s %s-updates %s-security\nComponents: main restricted universe\nArchitectures: arm64\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/arm64.sources
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu libssl-dev:arm64
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
