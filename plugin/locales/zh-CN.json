@@ -1,7 +1,7 @@
 {
   "plugin.name": "json-lsp-rs",
   "plugin.description": "基于纯 Rust 的轻量级 JSON / JSONC 语言服务器，支持 JSON Schema 校验、补全、悬停提示与格式化，无需 Node.js。",
-  "requires.winc_json_lsp": "未在 PATH 中找到 winc-json-lsp。可一键从 GitHub Releases 安装预编译的服务端，无需 Rust 工具链。",
+  "requires.winc_json_lsp": "可从 GitHub Releases 安装预编译的服务端。",
   "command.installServer": "安装 winc-json-lsp",
-  "command.installServer.confirm": "从 GitHub 下载最新版 winc-json-lsp？macOS 和 Linux 安装到 ~/.local/bin；Windows 在 ~\\.local\\bin 存在时安装到该目录，否则安装到 AppData\\Local\\Programs\\winc-json-lsp，必要时加入用户 PATH。"
+  "command.installServer.confirm": "从 GitHub 下载并安装最新版 winc-json-lsp？"
 }
