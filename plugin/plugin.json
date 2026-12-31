@@ -21,13 +21,34 @@
     {
       "kind": "process",
       "command": "winc-json-lsp"
+    },
+    {
+      "kind": "process",
+      "command": "sh",
+      "args": [
+        "-c",
+        "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" >&2 ;; esac"
+      ]
+    },
+    {
+      "kind": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $repo = 'subframe7536/winc-json-lsp-rs'; $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; $arch = if ($cpu -eq 'ARM64') { 'aarch64' } else { 'x86_64' }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\\winc-json-lsp'; $url = 'https://github.com/' + $repo + '/releases/latest/download/winc-json-lsp-' + $arch + '-windows.zip'; $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winc-json-lsp-' + [guid]::NewGuid()); New-Item -ItemType Directory -Force -Path $tmp, $dir | Out-Null; try { Write-Host ('Downloading ' + $url); Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $tmp 'server.zip'); Expand-Archive -Force -Path (Join-Path $tmp 'server.zip') -DestinationPath $tmp; Copy-Item -Force -Path (Join-Path $tmp 'winc-json-lsp.exe') -Destination $dir } finally { Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue }; $exe = Join-Path $dir 'winc-json-lsp.exe'; & $exe --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); try { $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $parts = @($path -split ';' | Where-Object { $_ }); if ($parts -notcontains $dir) { $key.SetValue('Path', (($parts + $dir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString); Write-Host ('Added ' + $dir + ' to the user PATH. Restart Winc if the server is still reported missing.') } } finally { $key.Close() }; Write-Host ('Installed to ' + $exe)"
+      ]
     }
   ],
   "requires": [
     {
       "program": "winc-json-lsp",
       "message": "%requires.winc_json_lsp%",
-      "url": "https://github.com/subframe7536/winc-json-lsp-rs/releases"
+      "url": "https://github.com/subframe7536/winc-json-lsp-rs/releases",
+      "install": "install-server"
     }
   ],
   "contributes": {
@@ -57,6 +78,33 @@
             "*/"
           ]
         ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "install-server",
+        "title": "%command.installServer%",
+        "command": {
+          "default": "sh",
+          "windows": "powershell"
+        },
+        "args": {
+          "default": [
+            "-c",
+            "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" >&2 ;; esac"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; $repo = 'subframe7536/winc-json-lsp-rs'; $cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }; $arch = if ($cpu -eq 'ARM64') { 'aarch64' } else { 'x86_64' }; $dir = Join-Path $env:LOCALAPPDATA 'Programs\\winc-json-lsp'; $url = 'https://github.com/' + $repo + '/releases/latest/download/winc-json-lsp-' + $arch + '-windows.zip'; $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winc-json-lsp-' + [guid]::NewGuid()); New-Item -ItemType Directory -Force -Path $tmp, $dir | Out-Null; try { Write-Host ('Downloading ' + $url); Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile (Join-Path $tmp 'server.zip'); Expand-Archive -Force -Path (Join-Path $tmp 'server.zip') -DestinationPath $tmp; Copy-Item -Force -Path (Join-Path $tmp 'winc-json-lsp.exe') -Destination $dir } finally { Remove-Item -Recurse -Force -Path $tmp -ErrorAction SilentlyContinue }; $exe = Join-Path $dir 'winc-json-lsp.exe'; & $exe --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); try { $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $parts = @($path -split ';' | Where-Object { $_ }); if ($parts -notcontains $dir) { $key.SetValue('Path', (($parts + $dir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString); Write-Host ('Added ' + $dir + ' to the user PATH. Restart Winc if the server is still reported missing.') } } finally { $key.Close() }; Write-Host ('Installed to ' + $exe)"
+          ]
+        },
+        "shell": false,
+        "in": "terminal",
+        "confirm": "%command.installServer.confirm%"
       }
     ],
     "languageServers": [

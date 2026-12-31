@@ -11,8 +11,15 @@ Declarative Winc plugin backed by `winc-json-lsp`, a pure-Rust JSON / JSONC lang
 
 ## Installing `winc-json-lsp`
 
-Download the prebuilt binary for your platform from [GitHub Releases](https://github.com/subframe7536/winc-json-lsp-rs/releases) and place `winc-json-lsp` (or `winc-json-lsp.exe` on Windows) in a directory on your `PATH`, or install from source:
+When `winc-json-lsp` is missing, the plugin page offers **Install winc-json-lsp**. It downloads the prebuilt binary for your system from the latest [GitHub Release](https://github.com/subframe7536/winc-json-lsp-rs/releases) in a terminal. No Rust toolchain is needed.
+
+- macOS and Linux: installs to `$XDG_BIN_HOME`, or `~/.local/bin` when it is unset, using `sh` and `curl` (or `wget`). The directory must be in your shell `PATH`.
+- Windows: installs to `%LOCALAPPDATA%\Programs\winc-json-lsp` using PowerShell and adds that directory to the user `PATH`. Restart Winc if the server is still reported missing.
+
+Run the command again to update to the latest release.
+
+To install manually, download the archive for your platform from GitHub Releases and put `winc-json-lsp` (`winc-json-lsp.exe` on Windows) in a directory on your `PATH`, or build from source:
 
 ```sh
-cargo install --git https://github.com/subframe7536/winc-json-lsp-rs
+cargo install --locked --git https://github.com/subframe7536/winc-json-lsp-rs
 ```
