@@ -43,6 +43,8 @@ winc plugin check plugin/
 
 Or install `json-lsp-rs.zip` in Winc via **Settings → Plugins → Add Plugin → Choose ZIP Archive**.
 
+If `winc-json-lsp` is not in `PATH`, the plugin offers an **Install winc-json-lsp** command that downloads the prebuilt binary from the latest GitHub Release (`~/.local/bin` on macOS/Linux, `%LOCALAPPDATA%\Programs\winc-json-lsp` on Windows, added to the user `PATH`). No Rust toolchain is required.
+
 ## Schema Configuration
 
 Schema associations are supported via both `initializationOptions` and `workspace/didChangeConfiguration`:

@@ -131,3 +131,26 @@ jobs:
             *.tar.gz
             *.zip
           generate_release_notes: true
+
+  # Run the plugin's install-server command exactly as declared in plugin.json
+  # against the release that was just published.
+  verify-install:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run install-server command from plugin.json
+        shell: python
+        run: |
+          import json, subprocess, sys
+          with open("plugin/plugin.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+          command = next(c for c in manifest["contributes"]["commands"] if c["id"] == "install-server")
+          key = "windows" if sys.platform == "win32" else "default"
+          subprocess.run([command["command"][key], *command["args"][key]], check=True)
