@@ -26,12 +26,6 @@ jobs:
             archive: winc-json-lsp-aarch64-linux.tar.gz
             bin: winc-json-lsp
             format: tar.gz
-          - target: x86_64-apple-darwin
-            # Cross-compiled on Linux; hosted macOS runners are often unavailable.
-            os: ubuntu-24.04
-            archive: winc-json-lsp-x86_64-macos.tar.gz
-            bin: winc-json-lsp
-            format: tar.gz
           - target: aarch64-apple-darwin
             # Cross-compiled on Linux; hosted macOS runners are often unavailable.
             os: ubuntu-24.04

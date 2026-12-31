@@ -31,7 +31,7 @@ cargo build --release
 cargo install --path .
 ```
 
-Prebuilt binaries for Linux (`x86_64`, `aarch64`), macOS (`x86_64`, `aarch64`), Windows (`x86_64`, `aarch64`), and the Winc plugin archive (`json-lsp-rs.zip`) are published on [GitHub Releases](https://github.com/subframe7536/winc-json-lsp-rs/releases).
+Prebuilt binaries for Linux (`x86_64`, `aarch64`), macOS (Apple silicon, `aarch64`), Windows (`x86_64`, `aarch64`), and the Winc plugin archive (`json-lsp-rs.zip`) are published on [GitHub Releases](https://github.com/subframe7536/winc-json-lsp-rs/releases).
 
 ## Winc Plugin
 
