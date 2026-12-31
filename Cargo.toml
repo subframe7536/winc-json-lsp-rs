@@ -1,6 +1,6 @@
 [package]
 name = "winc-json-lsp"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Lightweight pure-Rust JSON / JSONC Language Server and declarative Winc plugin"
 license = "MIT"

@@ -5,7 +5,7 @@
   "id": "subframe7536.json-lsp-rs",
   "name": "%plugin.name%",
   "description": "%plugin.description%",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "winc": ">=0.3.798",
   "license": "MIT",
   "categories": [
@@ -27,7 +27,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; if [ \"$os-$arch\" = macos-x86_64 ]; then echo \"Intel Macs are not supported: only Apple silicon (arm64) macOS binaries are published.\" >&2; exit 1; fi; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" >&2 ;; esac"
+        "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; if [ \"$os-$arch\" = macos-x86_64 ]; then echo \"Intel Macs are not supported: only Apple silicon (arm64) macOS binaries are published.\" >&2; exit 1; fi; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -q -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" ;; esac"
       ]
     },
     {
@@ -91,7 +91,7 @@
         "args": {
           "default": [
             "-c",
-            "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; if [ \"$os-$arch\" = macos-x86_64 ]; then echo \"Intel Macs are not supported: only Apple silicon (arm64) macOS binaries are published.\" >&2; exit 1; fi; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" >&2 ;; esac"
+            "set -e; repo=subframe7536/winc-json-lsp-rs; case \"$(uname -s)\" in Linux) os=linux ;; Darwin) os=macos ;; *) echo \"Unsupported system: $(uname -s)\" >&2; exit 1 ;; esac; case \"$(uname -m)\" in x86_64 | amd64) arch=x86_64 ;; arm64 | aarch64) arch=aarch64 ;; *) echo \"Unsupported architecture: $(uname -m)\" >&2; exit 1 ;; esac; if [ \"$os-$arch\" = macos-x86_64 ]; then echo \"Intel Macs are not supported: only Apple silicon (arm64) macOS binaries are published.\" >&2; exit 1; fi; dir=\"$XDG_BIN_HOME\"; [ -n \"$dir\" ] || dir=\"$HOME/.local/bin\"; url=\"https://github.com/$repo/releases/latest/download/winc-json-lsp-$arch-$os.tar.gz\"; tmp=\"$(mktemp -d)\"; trap 'rm -rf \"$tmp\"' EXIT; echo \"Downloading $url\"; if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o \"$tmp/server.tar.gz\" \"$url\"; elif command -v wget >/dev/null 2>&1; then wget -q -O \"$tmp/server.tar.gz\" \"$url\"; else echo \"curl or wget is required\" >&2; exit 1; fi; tar -xzf \"$tmp/server.tar.gz\" -C \"$tmp\"; mkdir -p \"$dir\"; cp \"$tmp/winc-json-lsp\" \"$dir/winc-json-lsp.tmp\"; chmod 755 \"$dir/winc-json-lsp.tmp\"; mv -f \"$dir/winc-json-lsp.tmp\" \"$dir/winc-json-lsp\"; \"$dir/winc-json-lsp\" --version; echo \"Installed to $dir/winc-json-lsp\"; case \":$PATH:\" in *\":$dir:\"*) ;; *) echo \"Warning: $dir is not in PATH. Add it to PATH in your shell profile, then restart Winc.\" ;; esac"
           ],
           "windows": [
             "-NoProfile",
@@ -103,8 +103,9 @@
           ]
         },
         "shell": false,
-        "in": "terminal",
-        "confirm": "%command.installServer.confirm%"
+        "in": "background",
+        "confirm": "%command.installServer.confirm%",
+        "output": "notify"
       }
     ],
     "languageServers": [
