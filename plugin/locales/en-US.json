@@ -1,7 +1,7 @@
 {
   "plugin.name": "json-lsp-rs",
   "plugin.description": "Lightweight pure-Rust JSON and JSONC language server with JSON Schema validation, completion, hover, and formatting. Zero Node.js required.",
-  "requires.winc_json_lsp": "winc-json-lsp was not found in PATH. Install the prebuilt server from GitHub Releases with one click, no Rust toolchain needed.",
+  "requires.winc_json_lsp": "Install the prebuilt server from GitHub Releases.",
   "command.installServer": "Install winc-json-lsp",
-  "command.installServer.confirm": "Download the latest winc-json-lsp release from GitHub? macOS and Linux install to ~/.local/bin. Windows installs to AppData\\Local\\Programs\\winc-json-lsp and adds it to the user PATH."
+  "command.installServer.confirm": "Download and install the latest winc-json-lsp from GitHub?"
 }

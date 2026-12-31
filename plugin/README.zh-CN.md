@@ -14,7 +14,7 @@
 未找到 `winc-json-lsp` 时，插件页会提供 **安装 winc-json-lsp**。它会在终端中从最新的 [GitHub Release](https://github.com/subframe7536/winc-json-lsp-rs/releases) 下载适合当前系统的预编译二进制，无需安装 Rust。
 
 - macOS（仅 Apple 芯片）和 Linux：使用 `sh` 和 `curl`（或 `wget`）安装到 `$XDG_BIN_HOME`，未设置时安装到 `~/.local/bin`。该目录需要在 shell 的 `PATH` 中。
-- Windows：使用 PowerShell 安装到 `%LOCALAPPDATA%\Programs\winc-json-lsp`，并把该目录加入用户 `PATH`。如果仍提示找不到服务端，请重启 Winc。
+- Windows：使用 PowerShell。`~\.local\bin`（`%USERPROFILE%\.local\bin`）存在时安装到该目录，否则安装到 `%LOCALAPPDATA%\Programs\winc-json-lsp`；目录不在 `PATH` 中时加入用户 `PATH`。安装到 `~\.local\bin` 时，会移除 `%LOCALAPPDATA%\Programs\winc-json-lsp` 中的旧版本及其 `PATH` 条目。如果仍提示找不到服务端，请重启 Winc。
 
 再次运行该命令即可更新到最新版本。
 

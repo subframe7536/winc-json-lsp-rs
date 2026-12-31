@@ -57,3 +57,74 @@ jobs:
                   json.load(f)
               print(f"OK: {path}")
           EOF
+
+  # Runs the plugin's install-server command from plugin.json against the latest release.
+  plugin-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write install runner
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/install.py" << 'EOF'
+          import json, subprocess, sys
+          with open("plugin/plugin.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+          command = next(c for c in manifest["contributes"]["commands"] if c["id"] == "install-server")
+          key = "windows" if sys.platform == "win32" else "default"
+          subprocess.run([command["command"][key], *command["args"][key]], check=True)
+          EOF
+
+      - name: Install (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          python3 "$RUNNER_TEMP/install.py"
+          "$HOME/.local/bin/winc-json-lsp" --version
+
+      - name: Install without ~/.local/bin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:USERPROFILE\.local\bin" -ErrorAction SilentlyContinue
+          python "$env:RUNNER_TEMP\install.py"
+          if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\winc-json-lsp\winc-json-lsp.exe")) { throw 'not installed to LOCALAPPDATA' }
+
+      - name: Install with ~/.local/bin (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.local\bin" | Out-Null
+          python "$env:RUNNER_TEMP\install.py"
+          if ($LASTEXITCODE -ne 0) { throw 'install failed' }
+          if (-not (Test-Path "$env:USERPROFILE\.local\bin\winc-json-lsp.exe")) { throw 'not installed to ~/.local/bin' }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\winc-json-lsp") { throw 'previous install not removed' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if ($userPath -contains "$env:LOCALAPPDATA\Programs\winc-json-lsp") { throw 'previous PATH entry not removed' }
+          if ($userPath -notcontains "$env:USERPROFILE\.local\bin" -and ($env:Path -split ';') -notcontains "$env:USERPROFILE\.local\bin") { throw '~/.local/bin not in PATH' }
+
+      - name: Update while the server is running (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = "$env:USERPROFILE\.local\bin\winc-json-lsp.exe"
+          # Keep stdin open so the server stays running and its exe stays locked.
+          $info = New-Object System.Diagnostics.ProcessStartInfo $exe, '--stdio'
+          $info.UseShellExecute = $false
+          $info.RedirectStandardInput = $true
+          $server = [System.Diagnostics.Process]::Start($info)
+          try {
+            Start-Sleep -Seconds 1
+            if ($server.HasExited) { throw 'server exited early' }
+            python "$env:RUNNER_TEMP\install.py"
+            if ($LASTEXITCODE -ne 0) { throw 'install failed while the server was running' }
+          } finally {
+            $server.Kill()
+          }
+          & $exe --version
+
