@@ -4,7 +4,7 @@
 /// shared ownership of sub-schemas, enabling cheap cloning during validation
 /// and completion walking.
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 
 use serde::Deserialize;
 
@@ -184,6 +184,9 @@ pub struct JsonSchema {
 
     // -- References --
     pub reference: Option<String>,
+    /// Target of a local `$ref`, set by [`JsonSchema::link_refs`]. Weak so that
+    /// recursive schemas do not form `Arc` cycles; the root owns every target.
+    pub ref_target: OnceLock<Weak<JsonSchema>>,
 
     // -- Definitions --
     pub definitions: HashMap<String, Arc<JsonSchema>>,
@@ -206,11 +209,159 @@ pub enum ExclusiveLimit {
 // Schema path resolution
 // ---------------------------------------------------------------------------
 
+/// Maximum depth when following `$ref` and composition chains, so that
+/// recursive schemas cannot cause unbounded recursion.
+pub const MAX_SCHEMA_DEPTH: usize = 32;
+
 impl JsonSchema {
+    /// The resolved target of this schema's `$ref`, if it is local and resolvable.
+    pub fn ref_target(&self) -> Option<Arc<JsonSchema>> {
+        self.ref_target.get()?.upgrade()
+    }
+
+    /// `allOf` members plus the `$ref` target. A `$ref` is applied together with
+    /// its sibling keywords, like an extra `allOf` member (draft 2019-09+ semantics).
+    pub fn all_of_with_ref(&self) -> impl Iterator<Item = Arc<JsonSchema>> + '_ {
+        self.ref_target().into_iter().chain(self.all_of.iter().cloned())
+    }
+
+    /// This schema followed by the chain of `$ref` targets, e.g. for metadata
+    /// such as `description` that lives on the referenced definition.
+    pub fn ref_chain(self: &Arc<Self>) -> Vec<Arc<JsonSchema>> {
+        let mut chain = vec![self.clone()];
+        while chain.len() < MAX_SCHEMA_DEPTH {
+            match chain.last().and_then(|s| s.ref_target()) {
+                Some(next) if !chain.iter().any(|s| Arc::ptr_eq(s, &next)) => chain.push(next),
+                _ => break,
+            }
+        }
+        chain
+    }
+
+    /// Parse a root schema document and link its local `$ref`s.
+    pub fn from_root_value(val: &serde_json::Value) -> Arc<JsonSchema> {
+        let root = JsonSchema::from_value(val);
+        JsonSchema::link_refs(&root);
+        root
+    }
+
+    /// Resolve every local `$ref` (`#...`, or `<root $id>#...`) under `root` and
+    /// store the target. External references are left unresolved.
+    pub fn link_refs(root: &Arc<JsonSchema>) {
+        fn visit(node: &Arc<JsonSchema>, root: &Arc<JsonSchema>) {
+            if let Some(reference) = node.reference.as_deref()
+                && let Some(fragment) = local_fragment(reference, root.id.as_deref())
+                && let Some(target) = resolve_json_pointer(root, fragment)
+            {
+                let _ = node.ref_target.set(Arc::downgrade(&target));
+            }
+            node.for_each_child(&mut |child| visit(child, root));
+        }
+        visit(root, root);
+    }
+
+    /// Call `f` for every direct sub-schema.
+    fn for_each_child(&self, f: &mut dyn FnMut(&Arc<JsonSchema>)) {
+        let sob = |v: &Option<Box<SchemaOrBool>>| v.as_ref().and_then(|b| b.as_schema().cloned());
+        for s in self.properties.values() {
+            f(s);
+        }
+        for (_, s) in &self.pattern_properties {
+            f(s);
+        }
+        for s in self
+            .all_of
+            .iter()
+            .chain(&self.any_of)
+            .chain(&self.one_of)
+            .chain(&self.prefix_items)
+            .chain(self.definitions.values())
+            .chain(self.defs.values())
+            .chain(self.dependent_schemas.values())
+        {
+            f(s);
+        }
+        for d in self.dependencies.values() {
+            if let Dependency::Schema(s) = d {
+                f(s);
+            }
+        }
+        for s in [
+            &self.not,
+            &self.if_schema,
+            &self.then_schema,
+            &self.else_schema,
+            &self.contains,
+            &self.property_names,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            f(s);
+        }
+        for s in [
+            sob(&self.items),
+            sob(&self.additional_items),
+            sob(&self.additional_properties),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            f(&s);
+        }
+    }
+
     /// Resolve a single path segment (property name or array index) against this
-    /// schema. Walks into allOf/anyOf/oneOf and if/then/else to find the sub-schema.
-    /// Used by both completion and hover to navigate from root schema to cursor position.
+    /// schema. Walks into allOf/anyOf/oneOf, `$ref` and if/then/else to find the
+    /// sub-schema. Used by both completion and hover to navigate from root schema
+    /// to cursor position.
     pub fn resolve_path_segment(self: &Arc<Self>, seg: &str) -> Option<Arc<JsonSchema>> {
+        self.resolve_path_segment_at(seg, 0)
+    }
+
+    /// Every sub-schema that applies to `seg`: the direct property plus matches
+    /// found through `$ref`, allOf/anyOf/oneOf and if/then/else, in that order.
+    /// `additionalProperties` is used only when nothing else matches.
+    pub fn collect_path_segment(self: &Arc<Self>, seg: &str, out: &mut Vec<Arc<JsonSchema>>) {
+        self.collect_path_segment_at(seg, out, 0);
+        if out.is_empty()
+            && let Some(found) = self.resolve_path_segment(seg)
+        {
+            out.push(found);
+        }
+    }
+
+    fn collect_path_segment_at(self: &Arc<Self>, seg: &str, out: &mut Vec<Arc<JsonSchema>>, depth: usize) {
+        if depth > MAX_SCHEMA_DEPTH {
+            return;
+        }
+        if let Some(prop) = self.properties.get(seg) {
+            out.push(prop.clone());
+        }
+        if let Ok(idx) = seg.parse::<usize>() {
+            if let Some(ps) = self.prefix_items.get(idx) {
+                out.push(ps.clone());
+            } else if let Some(ref items) = self.items
+                && let Some(s) = items.as_schema()
+            {
+                out.push(s.clone());
+            }
+        }
+        for sub in self
+            .all_of_with_ref()
+            .chain(self.any_of.iter().cloned())
+            .chain(self.one_of.iter().cloned())
+            .chain(self.then_schema.iter().cloned())
+            .chain(self.else_schema.iter().cloned())
+        {
+            sub.collect_path_segment_at(seg, out, depth + 1);
+        }
+    }
+
+    fn resolve_path_segment_at(self: &Arc<Self>, seg: &str, depth: usize) -> Option<Arc<JsonSchema>> {
+        if depth > MAX_SCHEMA_DEPTH {
+            return None;
+        }
         // Direct property.
         if let Some(prop) = self.properties.get(seg) {
             return Some(prop.clone());
@@ -228,26 +379,25 @@ impl JsonSchema {
             }
         }
 
-        // Walk into composition schemas.
+        // Walk into $ref and composition schemas.
         for sub in self
-            .all_of
-            .iter()
-            .chain(self.any_of.iter())
-            .chain(self.one_of.iter())
+            .all_of_with_ref()
+            .chain(self.any_of.iter().cloned())
+            .chain(self.one_of.iter().cloned())
         {
-            if let Some(result) = sub.resolve_path_segment(seg) {
+            if let Some(result) = sub.resolve_path_segment_at(seg, depth + 1) {
                 return Some(result);
             }
         }
 
         // if/then/else
         if let Some(ref then_schema) = self.then_schema
-            && let Some(result) = then_schema.resolve_path_segment(seg)
+            && let Some(result) = then_schema.resolve_path_segment_at(seg, depth + 1)
         {
             return Some(result);
         }
         if let Some(ref else_schema) = self.else_schema
-            && let Some(result) = else_schema.resolve_path_segment(seg)
+            && let Some(result) = else_schema.resolve_path_segment_at(seg, depth + 1)
         {
             return Some(result);
         }
@@ -261,6 +411,95 @@ impl JsonSchema {
 
         None
     }
+}
+
+/// Return the JSON Pointer fragment of a reference that points into the same
+/// document: `#...`, or `<id>#...` where `<id>` is the root `$id`.
+fn local_fragment<'a>(reference: &'a str, root_id: Option<&str>) -> Option<&'a str> {
+    let (base, fragment) = reference.split_once('#').unwrap_or((reference, ""));
+    let same_document = base.is_empty()
+        || root_id.is_some_and(|id| id.split('#').next().unwrap_or(id).trim_end_matches('/') == base.trim_end_matches('/'));
+    same_document.then_some(fragment)
+}
+
+/// Resolve a JSON Pointer (`/definitions/Foo`, `/properties/a/items`, ...) that
+/// is written against the schema document's keywords. An empty pointer is the root.
+pub fn resolve_json_pointer(root: &Arc<JsonSchema>, pointer: &str) -> Option<Arc<JsonSchema>> {
+    if pointer.is_empty() || pointer == "/" {
+        return Some(root.clone());
+    }
+    let path = pointer.strip_prefix('/')?;
+    let segments: Vec<String> = path
+        .split('/')
+        .map(|seg| {
+            let decoded = percent_encoding::percent_decode_str(seg)
+                .decode_utf8()
+                .map(|d| d.into_owned())
+                .unwrap_or_else(|_| seg.to_string());
+            decoded.replace("~1", "/").replace("~0", "~")
+        })
+        .collect();
+
+    let sob = |v: &Option<Box<SchemaOrBool>>| v.as_ref().and_then(|b| b.as_schema().cloned());
+    let mut current = root.clone();
+    let mut i = 0;
+    while i < segments.len() {
+        let keyword = segments[i].as_str();
+        let arg = segments.get(i + 1).map(String::as_str);
+        let index = || arg.and_then(|a| a.parse::<usize>().ok());
+        // Keywords that take a name or index as the next segment.
+        let (next, used) = match keyword {
+            "definitions" => (arg.and_then(|a| current.definitions.get(a).cloned()), 2),
+            "$defs" => (arg.and_then(|a| current.defs.get(a).cloned()), 2),
+            "properties" => (arg.and_then(|a| current.properties.get(a).cloned()), 2),
+            "patternProperties" => (
+                arg.and_then(|a| {
+                    current
+                        .pattern_properties
+                        .iter()
+                        .find(|(p, _)| p == a)
+                        .map(|(_, s)| s.clone())
+                }),
+                2,
+            ),
+            "dependentSchemas" => (arg.and_then(|a| current.dependent_schemas.get(a).cloned()), 2),
+            "dependencies" => (
+                arg.and_then(|a| match current.dependencies.get(a) {
+                    Some(Dependency::Schema(s)) => Some(s.clone()),
+                    _ => None,
+                }),
+                2,
+            ),
+            "allOf" => (index().and_then(|n| current.all_of.get(n).cloned()), 2),
+            "anyOf" => (index().and_then(|n| current.any_of.get(n).cloned()), 2),
+            "oneOf" => (index().and_then(|n| current.one_of.get(n).cloned()), 2),
+            "prefixItems" => (index().and_then(|n| current.prefix_items.get(n).cloned()), 2),
+            // Draft 4-7 tuple form: `items/0`.
+            "items" if index().is_some() => (None, 2),
+            "items" => (sob(&current.items), 1),
+            "additionalItems" => (sob(&current.additional_items), 1),
+            "additionalProperties" => (sob(&current.additional_properties), 1),
+            "not" => (current.not.clone(), 1),
+            "if" => (current.if_schema.clone(), 1),
+            "then" => (current.then_schema.clone(), 1),
+            "else" => (current.else_schema.clone(), 1),
+            "contains" => (current.contains.clone(), 1),
+            "propertyNames" => (current.property_names.clone(), 1),
+            // Lenient fallback: a bare definition or property name.
+            other => (
+                current
+                    .definitions
+                    .get(other)
+                    .or_else(|| current.defs.get(other))
+                    .or_else(|| current.properties.get(other))
+                    .cloned(),
+                1,
+            ),
+        };
+        current = next?;
+        i += used;
+    }
+    Some(current)
 }
 
 // ---------------------------------------------------------------------------

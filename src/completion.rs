@@ -3,7 +3,7 @@
 /// Determines completion context from the tree-sitter node at the cursor,
 /// walks the schema to find the relevant sub-schema, and produces completion
 /// items for property names, values, enum members, and snippets.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lsp_types::*;
@@ -27,7 +27,8 @@ pub fn completions(
         Context::PropertyName { object } => {
             if let Some(schema) = schema {
                 let sub = resolve_schema_for_node(doc, object, schema);
-                complete_property_names(doc, object, &sub, &mut items);
+                complete_property_names(doc, object, &sub, &mut items, 0);
+                dedupe_by_label(&mut items);
             }
         }
         Context::PropertyValue {
@@ -37,8 +38,8 @@ pub fn completions(
         } => {
             if let Some(schema) = schema {
                 let sub = resolve_schema_for_node(doc, object, schema);
-                if let Some(prop_schema) = sub.properties.get(&key) {
-                    complete_value(prop_schema, &mut items);
+                if let Some(prop_schema) = sub.resolve_path_segment(&key) {
+                    complete_value(&prop_schema, &mut items);
                 }
             }
             if !has_value {
@@ -233,12 +234,49 @@ fn array_item_schema(schema: &JsonSchema, index: usize) -> Option<Arc<JsonSchema
 // Completion generation
 // ---------------------------------------------------------------------------
 
+/// Keep one completion per label, preferring the one that has documentation
+/// (a property may be listed both directly and in a `$ref`/`allOf` target).
+fn dedupe_by_label(items: &mut Vec<CompletionItem>) {
+    let mut best: HashMap<String, usize> = HashMap::new();
+    let mut keep = vec![true; items.len()];
+    for (i, item) in items.iter().enumerate() {
+        match best.get(&item.label) {
+            None => {
+                best.insert(item.label.clone(), i);
+            }
+            Some(&j) => {
+                let richer = |it: &CompletionItem| it.documentation.is_some() as u8 + it.detail.is_some() as u8;
+                if richer(item) > richer(&items[j]) {
+                    keep[j] = false;
+                    best.insert(item.label.clone(), i);
+                } else {
+                    keep[i] = false;
+                }
+            }
+        }
+    }
+    let mut i = 0;
+    items.retain(|_| {
+        i += 1;
+        keep[i - 1]
+    });
+}
+
+/// First value of `f` along the `$ref` chain of `schema`.
+fn along_refs<T>(schema: &Arc<JsonSchema>, f: impl Fn(&JsonSchema) -> Option<T>) -> Option<T> {
+    schema.ref_chain().iter().find_map(|s| f(s))
+}
+
 fn complete_property_names(
     doc: &Document,
     object: Node<'_>,
     schema: &JsonSchema,
     items: &mut Vec<CompletionItem>,
+    depth: usize,
 ) {
+    if depth > MAX_SCHEMA_DEPTH {
+        return;
+    }
     // Collect existing keys.
     let mut cursor = object.walk();
     let pairs = tree::object_pairs(object, &mut cursor);
@@ -252,16 +290,13 @@ fn complete_property_names(
             continue;
         }
 
-        let detail = prop_schema
-            .types
-            .first()
+        let detail = along_refs(prop_schema, |s| s.types.first().copied())
             .map(|t| format!("{t:?}").to_lowercase());
 
-        let documentation = prop_schema
-            .markdown_description
-            .as_deref()
-            .or(prop_schema.description.as_deref())
-            .map(|d| {
+        let documentation = along_refs(prop_schema, |s| {
+            s.markdown_description.clone().or_else(|| s.description.clone())
+        })
+        .map(|d| {
                 Documentation::MarkupContent(MarkupContent {
                     kind: MarkupKind::Markdown,
                     value: d.to_string(),
@@ -295,22 +330,22 @@ fn complete_property_names(
         items.push(item);
     }
 
-    // allOf: merge properties from all subschemas.
-    for sub in &schema.all_of {
-        complete_property_names(doc, object, sub, items);
+    // $ref and allOf: merge properties from all subschemas.
+    for sub in schema.all_of_with_ref() {
+        complete_property_names(doc, object, &sub, items, depth + 1);
     }
 
     // anyOf/oneOf: show union of all branch completions.
     for sub in schema.any_of.iter().chain(schema.one_of.iter()) {
-        complete_property_names(doc, object, sub, items);
+        complete_property_names(doc, object, sub, items, depth + 1);
     }
 
     // if/then/else: offer from relevant branch.
     if let Some(ref then_schema) = schema.then_schema {
-        complete_property_names(doc, object, then_schema, items);
+        complete_property_names(doc, object, then_schema, items, depth + 1);
     }
     if let Some(ref else_schema) = schema.else_schema {
-        complete_property_names(doc, object, else_schema, items);
+        complete_property_names(doc, object, else_schema, items, depth + 1);
     }
 
     // Default snippets from schema.
@@ -330,7 +365,14 @@ fn complete_property_names(
     }
 }
 
-fn complete_value(schema: &JsonSchema, items: &mut Vec<CompletionItem>) {
+fn complete_value(schema: &Arc<JsonSchema>, items: &mut Vec<CompletionItem>) {
+    for s in schema.ref_chain() {
+        complete_value_one(&s, items);
+    }
+    dedupe_by_label(items);
+}
+
+fn complete_value_one(schema: &JsonSchema, items: &mut Vec<CompletionItem>) {
     // Enum values with optional descriptions.
     for (i, val) in schema.enum_values.iter().enumerate() {
         let label = format_json_value(val);
@@ -392,7 +434,16 @@ fn complete_value(schema: &JsonSchema, items: &mut Vec<CompletionItem>) {
     }
 }
 
-fn default_value_snippet(schema: &JsonSchema) -> String {
+fn default_value_snippet(schema: &Arc<JsonSchema>) -> String {
+    let chain = schema.ref_chain();
+    chain
+        .iter()
+        .map(|s| default_value_snippet_one(s))
+        .find(|snippet| snippet != "$1")
+        .unwrap_or_else(|| "$1".into())
+}
+
+fn default_value_snippet_one(schema: &JsonSchema) -> String {
     if let Some(ref c) = schema.const_value {
         return format_json_value(c);
     }

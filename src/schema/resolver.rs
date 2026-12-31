@@ -47,8 +47,16 @@ impl SchemaStore {
     pub fn http_agent(&mut self) -> ureq::Agent {
         self.http
             .get_or_insert_with(|| {
+                // ureq defaults to Rustls; only the native-tls feature is enabled, so
+                // select it explicitly or HTTPS requests panic. Native TLS uses the
+                // system certificate store.
+                let tls = ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build();
                 ureq::Agent::config_builder()
                     .timeout_global(Some(std::time::Duration::from_secs(10)))
+                    .tls_config(tls)
                     .build()
                     .new_agent()
             })
