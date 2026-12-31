@@ -117,17 +117,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check versions match the tag
+        id: version
+        run: |
+          plugin=$(jq -r .version plugin/plugin.json)
+          crate=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$plugin" != "$tag" ] || [ "$crate" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match plugin.json ($plugin) or Cargo.toml ($crate)"
+            exit 1
+          fi
+          echo "archive=json-lsp-rs-$plugin.zip" >> "$GITHUB_OUTPUT"
+
       - name: Package Winc plugin ZIP
         run: |
           cd plugin
-          zip -r ../json-lsp-rs.zip .
+          zip -r "../${{ steps.version.outputs.archive }}" .
           cd ..
 
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4
         with:
-          name: json-lsp-rs.zip
-          path: json-lsp-rs.zip
+          name: ${{ steps.version.outputs.archive }}
+          path: ${{ steps.version.outputs.archive }}
 
   release:
     needs: [build, package-plugin]

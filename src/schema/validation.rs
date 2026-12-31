@@ -78,12 +78,15 @@ fn validate_node_opts(
     check_unknown: bool,
 ) {
     // Handle $ref: only clone the chain when we actually encounter a $ref.
+    // Guard against `$ref` cycles on the same JSON node. Descending into child
+    // nodes uses different keys, so recursive schemas still validate nested data.
     if let Some(ref reference) = schema.reference {
-        if ref_chain.contains(reference) {
+        let key = format!("{}@{}", node.id(), reference);
+        if ref_chain.contains(&key) {
             return;
         }
         let mut chain = ref_chain.clone();
-        chain.insert(reference.clone());
+        chain.insert(key);
         validate_node_inner(node, source, schema, errors, &chain, regex_cache, check_unknown);
         return;
     }
@@ -376,6 +379,19 @@ fn validate_number(
 /// Check whether a property name is known anywhere in the schema tree,
 /// including composition sub-schemas (allOf/anyOf/oneOf) and conditionals.
 fn schema_knows_property(schema: &JsonSchema, key: &str, regex_cache: &mut RegexCache) -> bool {
+    schema_knows_property_at(schema, key, regex_cache, 0)
+}
+
+fn schema_knows_property_at(
+    schema: &JsonSchema,
+    key: &str,
+    regex_cache: &mut RegexCache,
+    depth: usize,
+) -> bool {
+    if depth > MAX_SCHEMA_DEPTH {
+        // Too deep to tell: treat as known so no false warning is reported.
+        return true;
+    }
     if schema.properties.contains_key(key) {
         return true;
     }
@@ -390,22 +406,21 @@ fn schema_knows_property(schema: &JsonSchema, key: &str, regex_cache: &mut Regex
         return true;
     }
     for sub in schema
-        .all_of
-        .iter()
-        .chain(schema.any_of.iter())
-        .chain(schema.one_of.iter())
+        .all_of_with_ref()
+        .chain(schema.any_of.iter().cloned())
+        .chain(schema.one_of.iter().cloned())
     {
-        if schema_knows_property(sub, key, regex_cache) {
+        if schema_knows_property_at(&sub, key, regex_cache, depth + 1) {
             return true;
         }
     }
     if let Some(ref then_schema) = schema.then_schema {
-        if schema_knows_property(then_schema, key, regex_cache) {
+        if schema_knows_property_at(then_schema, key, regex_cache, depth + 1) {
             return true;
         }
     }
     if let Some(ref else_schema) = schema.else_schema {
-        if schema_knows_property(else_schema, key, regex_cache) {
+        if schema_knows_property_at(else_schema, key, regex_cache, depth + 1) {
             return true;
         }
     }
@@ -416,26 +431,32 @@ fn schema_knows_property(schema: &JsonSchema, key: &str, regex_cache: &mut Regex
 /// any known properties, meaning we have enough information to warn about
 /// unknown ones.
 fn schema_has_known_properties(schema: &JsonSchema) -> bool {
+    schema_has_known_properties_at(schema, 0)
+}
+
+fn schema_has_known_properties_at(schema: &JsonSchema, depth: usize) -> bool {
+    if depth > MAX_SCHEMA_DEPTH {
+        return false;
+    }
     if !schema.properties.is_empty() || !schema.pattern_properties.is_empty() {
         return true;
     }
     for sub in schema
-        .all_of
-        .iter()
-        .chain(schema.any_of.iter())
-        .chain(schema.one_of.iter())
+        .all_of_with_ref()
+        .chain(schema.any_of.iter().cloned())
+        .chain(schema.one_of.iter().cloned())
     {
-        if schema_has_known_properties(sub) {
+        if schema_has_known_properties_at(&sub, depth + 1) {
             return true;
         }
     }
     if let Some(ref then_schema) = schema.then_schema {
-        if schema_has_known_properties(then_schema) {
+        if schema_has_known_properties_at(then_schema, depth + 1) {
             return true;
         }
     }
     if let Some(ref else_schema) = schema.else_schema {
-        if schema_has_known_properties(else_schema) {
+        if schema_has_known_properties_at(else_schema, depth + 1) {
             return true;
         }
     }
@@ -540,8 +561,12 @@ fn validate_object(
 
         // Additional properties.
         if !matched {
+            // The document's own `$schema` declaration on the root object is
+            // never reported, even when the schema disallows extra properties.
+            let root_schema_key = key_str == "$schema"
+                && node.parent().is_some_and(|p| p.parent().is_none());
             if let Some(ref ap) = schema.additional_properties {
-                if ap.is_false() {
+                if ap.is_false() && !root_schema_key {
                     errors.push(err(
                         key_node,
                         format!("Property \"{key_str}\" is not allowed."),
@@ -747,8 +772,8 @@ fn validate_composition(
     ref_chain: &HashSet<String>,
     regex_cache: &mut RegexCache,
 ) {
-    for sub in &schema.all_of {
-        validate_node_opts(node, source, sub, errors, ref_chain, regex_cache, false);
+    for sub in schema.all_of_with_ref() {
+        validate_node_opts(node, source, &sub, errors, ref_chain, regex_cache, false);
     }
 
     if !schema.any_of.is_empty() {
@@ -858,10 +883,72 @@ mod tests {
     fn validate_json(json: &str, schema_json: &str) -> Vec<ValidationError> {
         let doc = Document::new(json.into(), 0);
         let schema_val: serde_json::Value = serde_json::from_str(schema_json).unwrap();
-        let schema = JsonSchema::from_value(&schema_val);
+        let schema = JsonSchema::from_root_value(&schema_val);
         let root = tree::root_value(&doc.tree).unwrap();
         let mut regex_cache = RegexCache::new();
         validate(root, doc.source(), &schema, &mut regex_cache)
+    }
+
+    // -- $ref --
+
+    #[test]
+    fn ref_in_all_of() {
+        let schema = r##"{
+            "definitions": {"base": {"properties": {"name": {"type": "string"}}, "required": ["name"]}},
+            "allOf": [{"$ref": "#/definitions/base"}]
+        }"##;
+        let errors = validate_json(r#"{"name": 1}"#, schema);
+        assert!(errors.iter().any(|e| e.message.contains("Expected string")), "{errors:?}");
+        let errors = validate_json(r#"{}"#, schema);
+        assert!(errors.iter().any(|e| e.message.contains("\"name\"")), "{errors:?}");
+        assert!(validate_json(r#"{"name": "a"}"#, schema).is_empty());
+    }
+
+    #[test]
+    fn ref_in_property_and_defs() {
+        let schema = r##"{
+            "$defs": {"port": {"type": "integer", "maximum": 10}},
+            "properties": {"port": {"$ref": "#/$defs/port"}}
+        }"##;
+        assert!(!validate_json(r#"{"port": "x"}"#, schema).is_empty());
+        assert!(!validate_json(r#"{"port": 11}"#, schema).is_empty());
+        assert!(validate_json(r#"{"port": 3}"#, schema).is_empty());
+    }
+
+    #[test]
+    fn ref_known_properties_no_unknown_warning() {
+        let schema = r##"{
+            "definitions": {"base": {"properties": {"a": {}}}},
+            "allOf": [{"$ref": "#/definitions/base"}],
+            "properties": {"b": {}}
+        }"##;
+        assert!(validate_json(r#"{"a": 1, "b": 2}"#, schema).is_empty());
+    }
+
+    #[test]
+    fn recursive_ref_validates_nested_data() {
+        let schema = r##"{
+            "$defs": {"node": {"type": "object", "properties": {
+                "value": {"type": "number"},
+                "children": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+            }}},
+            "$ref": "#/$defs/node"
+        }"##;
+        let errors = validate_json(r#"{"value": 1, "children": [{"children": [{"value": "x"}]}]}"#, schema);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn self_referencing_all_of_terminates() {
+        let schema = r##"{"$defs": {"loop": {"allOf": [{"$ref": "#/$defs/loop"}]}}, "$ref": "#/$defs/loop"}"##;
+        assert!(validate_json(r#"{"a": 1}"#, schema).is_empty());
+    }
+
+    #[test]
+    fn root_schema_key_allowed_with_additional_properties_false() {
+        let schema = r#"{"properties": {"a": {}}, "additionalProperties": false}"#;
+        assert!(validate_json(r#"{"$schema": "./s.json", "a": 1}"#, schema).is_empty());
+        assert!(!validate_json(r#"{"a": {"$schema": 1}, "b": 1}"#, schema).is_empty());
     }
 
     // -- Type validation --

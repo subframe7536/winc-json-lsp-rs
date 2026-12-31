@@ -316,7 +316,7 @@ impl JsonLanguageServer {
             SchemaLookup::NeedsFetch(uri) => {
                 let agent = self.shared.state.write().schemas.http_agent();
                 let raw = resolver::fetch_schema(&agent, &uri)?;
-                let schema = JsonSchema::from_value(&raw);
+                let schema = JsonSchema::from_root_value(&raw);
                 self.shared
                     .state
                     .write()
@@ -717,7 +717,7 @@ fn parse_schema_associations(settings: &serde_json::Value) -> Option<Vec<SchemaA
                 .iter()
                 .filter_map(|v| v.as_str().map(String::from))
                 .collect();
-            let schema = entry_obj.get("schema").map(JsonSchema::from_value);
+            let schema = entry_obj.get("schema").map(JsonSchema::from_root_value);
             Some(SchemaAssociation {
                 file_match,
                 uri,
@@ -802,7 +802,7 @@ fn validate_and_publish(
             let agent = state.write().schemas.http_agent();
             let raw = resolver::fetch_schema(&agent, &fetch_uri);
             raw.map(|r| {
-                let schema = JsonSchema::from_value(&r);
+                let schema = JsonSchema::from_root_value(&r);
                 state
                     .write()
                     .schemas

@@ -34,32 +34,37 @@ pub fn hover(doc: &Document, offset: usize, schema: Option<&Arc<JsonSchema>>) ->
 
     // Schema info.
     if let Some(root_schema) = schema
-        && let Some(sub) = resolve_schema_with_path(&path_segments, root_schema)
+        && let candidates = resolve_schemas_with_path(&path_segments, root_schema)
+        && !candidates.is_empty()
     {
-        if let Some(desc) = sub
-            .markdown_description
-            .as_deref()
-            .or(sub.description.as_deref())
-        {
-            sections.push(desc.to_string());
+        // Metadata may live on a `$ref` target or another allOf member; take the
+        // first schema, in order, that defines each field.
+        let chain: Vec<Arc<JsonSchema>> = candidates.iter().flat_map(|c| c.ref_chain()).collect();
+        let first = |f: &dyn Fn(&JsonSchema) -> bool| chain.iter().find(|s| f(s)).cloned();
+
+        if let Some(s) = first(&|s| s.markdown_description.is_some() || s.description.is_some()) {
+            let desc = s.markdown_description.as_deref().or(s.description.as_deref());
+            sections.push(desc.unwrap_or_default().to_string());
         }
 
-        if !sub.types.is_empty() {
-            let types: Vec<&str> = sub.types.iter().map(|t| t.as_str()).collect();
+        if let Some(s) = first(&|s| !s.types.is_empty()) {
+            let types: Vec<&str> = s.types.iter().map(|t| t.as_str()).collect();
             sections.push(format!("Type: `{}`", types.join(" | ")));
         }
 
-        if let Some(ref def) = sub.default {
+        if let Some(def) = first(&|s| s.default.is_some()).and_then(|s| s.default.clone()) {
             sections.push(format!("Default: `{def}`"));
         }
 
-        if !sub.enum_values.is_empty() && sub.enum_values.len() <= 20 {
-            let vals: Vec<String> = sub.enum_values.iter().map(|v| format!("`{v}`")).collect();
+        if let Some(s) = first(&|s| !s.enum_values.is_empty())
+            && s.enum_values.len() <= 20
+        {
+            let vals: Vec<String> = s.enum_values.iter().map(|v| format!("`{v}`")).collect();
             sections.push(format!("Allowed values: {}", vals.join(", ")));
         }
 
-        if sub.deprecated {
-            let msg = sub.deprecation_message.as_deref().unwrap_or("Deprecated");
+        if let Some(s) = first(&|s| s.deprecated) {
+            let msg = s.deprecation_message.as_deref().unwrap_or("Deprecated");
             sections.push(format!("**Deprecated:** {msg}"));
         }
     }
@@ -96,13 +101,25 @@ pub fn hover(doc: &Document, offset: usize, schema: Option<&Arc<JsonSchema>>) ->
     })
 }
 
-fn resolve_schema_with_path(
-    path: &[String],
-    root_schema: &Arc<JsonSchema>,
-) -> Option<Arc<JsonSchema>> {
-    let mut current = root_schema.clone();
+/// All schemas that apply at `path`, following every matching branch.
+fn resolve_schemas_with_path(path: &[String], root_schema: &Arc<JsonSchema>) -> Vec<Arc<JsonSchema>> {
+    let mut current = vec![root_schema.clone()];
     for seg in path {
-        current = current.resolve_path_segment(seg)?;
+        let mut next = Vec::new();
+        for schema in &current {
+            schema.collect_path_segment(seg, &mut next);
+        }
+        // Drop duplicates and keep the list small for wide schemas.
+        let mut unique: Vec<Arc<JsonSchema>> = Vec::new();
+        for s in next {
+            if !unique.iter().any(|u| Arc::ptr_eq(u, &s)) && unique.len() < 64 {
+                unique.push(s);
+            }
+        }
+        if unique.is_empty() {
+            return unique;
+        }
+        current = unique;
     }
-    Some(current)
+    current
 }
