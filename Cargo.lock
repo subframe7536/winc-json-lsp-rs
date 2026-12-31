@@ -447,28 +447,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "459427e2af2b9c839b132acb702a1c654d95e10f8c326bfc2ad11310e458b1c5"
 
 [[package]]
-name = "light-json-lsp"
-version = "0.1.0"
-dependencies = [
- "crossbeam-channel",
- "globset",
- "itoa",
- "line-index",
- "lsp-server",
- "lsp-types",
- "parking_lot",
- "percent-encoding",
- "regex",
- "serde",
- "serde_json",
- "tracing",
- "tracing-subscriber",
- "tree-sitter",
- "tree-sitter-json",
- "ureq",
-]
-
-[[package]]
 name = "line-index"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1256,6 +1234,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "804f18a4ac2676ffb4e8b5b5fa9ae38af06df08162314f96a68d2a363e21a8ca"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "winc-json-lsp"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "globset",
+ "itoa",
+ "line-index",
+ "lsp-server",
+ "lsp-types",
+ "parking_lot",
+ "percent-encoding",
+ "regex",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+ "tree-sitter",
+ "tree-sitter-json",
+ "ureq",
 ]
 
 [[package]]

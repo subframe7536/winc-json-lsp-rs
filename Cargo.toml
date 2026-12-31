@@ -1,7 +1,10 @@
 [package]
-name = "light-json-lsp"
+name = "winc-json-lsp"
 version = "0.1.0"
 edition = "2024"
+description = "Lightweight pure-Rust JSON / JSONC Language Server and declarative Winc plugin"
+license = "MIT"
+repository = "https://github.com/subframe7536/winc-json-lsp-rs"
 
 [dependencies]
 # LSP
@@ -22,6 +25,7 @@ ureq = { version = "3", default-features = false, features = ["json", "native-tl
 regex = "1"
 globset = "0.4"
 percent-encoding = "2"
+
 # Concurrency
 parking_lot = "0.12"
 

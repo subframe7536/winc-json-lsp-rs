@@ -1,0 +1,90 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "id": "subframe7536.json-lsp-rs",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "0.1.0",
+  "winc": ">=0.3.798",
+  "license": "MIT",
+  "categories": [
+    "languages",
+    "snippets"
+  ],
+  "platforms": [
+    "macos",
+    "linux",
+    "windows"
+  ],
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "winc-json-lsp"
+    }
+  ],
+  "requires": [
+    {
+      "program": "winc-json-lsp",
+      "message": "%requires.winc_json_lsp%",
+      "url": "https://github.com/subframe7536/winc-json-lsp-rs/releases"
+    }
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "jsonc",
+        "name": "JSON with Comments",
+        "extends": "json",
+        "extensions": [
+          "jsonc",
+          "code-workspace"
+        ],
+        "fileNames": [
+          "tsconfig.json",
+          "tsconfig.app.json",
+          "tsconfig.node.json",
+          "tsconfig.base.json",
+          "tsconfig.build.json",
+          "jsconfig.json"
+        ],
+        "lineComments": [
+          "//"
+        ],
+        "blockComments": [
+          [
+            "/*",
+            "*/"
+          ]
+        ]
+      }
+    ],
+    "languageServers": [
+      {
+        "languages": [
+          "json",
+          "jsonc"
+        ],
+        "command": "winc-json-lsp",
+        "args": [
+          "--stdio"
+        ],
+        "versionArgs": [
+          "--version"
+        ],
+        "settingsSection": "json",
+        "auto": true
+      }
+    ],
+    "snippets": [
+      {
+        "language": "json",
+        "path": "snippets/schemas.json"
+      },
+      {
+        "language": "jsonc",
+        "path": "snippets/schemas.json"
+      }
+    ]
+  }
+}

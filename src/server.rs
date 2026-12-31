@@ -1,4 +1,5 @@
 /// LSP server: wires all features together via lsp-server.
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -72,13 +73,19 @@ impl JsonLanguageServer {
         let caps = self.server_capabilities();
         let init_result = InitializeResult {
             server_info: Some(ServerInfo {
-                name: "json-language-server".into(),
+                name: env!("CARGO_PKG_NAME").into(),
                 version: Some(env!("CARGO_PKG_VERSION").into()),
             }),
             capabilities: caps,
         };
         let init_json = serde_json::to_value(init_result).unwrap();
-        let (id, _params) = self.connection.initialize_start().unwrap();
+        let (id, params_val) = self.connection.initialize_start().unwrap();
+
+        if let Ok(init_params) = serde_json::from_value::<InitializeParams>(params_val)
+            && let Some(ref init_opts) = init_params.initialization_options
+        {
+            self.apply_schema_settings(init_opts);
+        }
 
         // Send the initialize response ourselves instead of using
         // initialize_finish(), which blocks until it receives `initialized`.
@@ -90,14 +97,14 @@ impl JsonLanguageServer {
             .send(Message::Response(resp))
             .unwrap();
 
-        info!("json-language-server initialized");
+        info!("{} initialized", env!("CARGO_PKG_NAME"));
         self.send_notification::<notification::LogMessage>(LogMessageParams {
             typ: MessageType::INFO,
-            message: "JSON Language Server ready".into(),
+            message: format!("{} ready", env!("CARGO_PKG_NAME")),
         });
 
         self.main_loop();
-        info!("json-language-server shutting down");
+        info!("{} shutting down", env!("CARGO_PKG_NAME"));
     }
 
     fn server_capabilities(&self) -> ServerCapabilities {
@@ -326,19 +333,42 @@ impl JsonLanguageServer {
         self.shared.validate_tx.send(uri).ok();
     }
 
+    /// Apply schema associations from either `initializationOptions` or
+    /// `workspace/didChangeConfiguration`, then re-validate all open documents.
+    fn apply_schema_settings(&self, settings: &serde_json::Value) {
+        if let Some(associations) = parse_schema_associations(settings) {
+            let mut state = self.shared.state.write();
+            state.schemas.clear_cache();
+            state.schemas.set_associations(associations);
+
+            // Re-validate all open documents so that files opened before
+            // configuration arrived get schema diagnostics immediately.
+            let uris: Vec<Uri> = state.documents.uris().cloned().collect();
+            drop(state);
+            for uri in uris {
+                self.schedule_validate(uri);
+            }
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Document sync
     // -----------------------------------------------------------------------
 
     fn on_did_open(&self, params: DidOpenTextDocumentParams) {
         let uri = params.text_document.uri.clone();
-        debug!("did_open: {}", uri.as_str());
+        debug!(
+            "did_open: {} (language_id={})",
+            uri.as_str(),
+            params.text_document.language_id
+        );
         {
             let mut state = self.shared.state.write();
             state.documents.open(
                 params.text_document.uri,
                 params.text_document.text,
                 params.text_document.version,
+                &params.text_document.language_id,
             );
         }
         self.schedule_validate(uri);
@@ -397,49 +427,7 @@ impl JsonLanguageServer {
                 serde_json::to_string(&params.settings).unwrap_or_default()
             ),
         });
-        if let Some(schemas) = params
-            .settings
-            .as_object()
-            .and_then(|o| o.get("json"))
-            .and_then(|v| v.as_object())
-            .and_then(|o| o.get("schemas"))
-            .and_then(|v| v.as_array())
-        {
-            let associations: Vec<SchemaAssociation> = schemas
-                .iter()
-                .filter_map(|entry| {
-                    let obj = entry.as_object()?;
-                    let uri = obj
-                        .get("url")
-                        .or_else(|| obj.get("uri"))?
-                        .as_str()?
-                        .to_string();
-                    let file_match: Vec<String> = obj
-                        .get("fileMatch")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect();
-                    Some(SchemaAssociation {
-                        file_match,
-                        uri,
-                        schema: None,
-                    })
-                })
-                .collect();
-
-            let mut state = self.shared.state.write();
-            state.schemas.clear_cache();
-            state.schemas.set_associations(associations);
-
-            // Re-validate all open documents so that files opened before
-            // configuration arrived get schema diagnostics immediately.
-            let uris: Vec<Uri> = state.documents.uris().cloned().collect();
-            drop(state);
-            for uri in uris {
-                self.schedule_validate(uri);
-            }
-        }
+        self.apply_schema_settings(&params.settings);
     }
 
     // -----------------------------------------------------------------------
@@ -702,20 +690,75 @@ impl JsonLanguageServer {
 }
 
 // ---------------------------------------------------------------------------
+// Schema settings parser (shared by initialize + didChangeConfiguration)
+// ---------------------------------------------------------------------------
+
+fn parse_schema_associations(settings: &serde_json::Value) -> Option<Vec<SchemaAssociation>> {
+    let obj = settings.as_object()?;
+    let schemas = obj
+        .get("json")
+        .and_then(|v| v.as_object())
+        .and_then(|o| o.get("schemas"))
+        .or_else(|| obj.get("schemas"))
+        .and_then(|v| v.as_array())?;
+
+    let associations = schemas
+        .iter()
+        .filter_map(|entry| {
+            let entry_obj = entry.as_object()?;
+            let uri = entry_obj
+                .get("url")
+                .or_else(|| entry_obj.get("uri"))?
+                .as_str()?
+                .to_string();
+            let file_match: Vec<String> = entry_obj
+                .get("fileMatch")?
+                .as_array()?
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            let schema = entry_obj.get("schema").map(JsonSchema::from_value);
+            Some(SchemaAssociation {
+                file_match,
+                uri,
+                schema,
+            })
+        })
+        .collect();
+
+    Some(associations)
+}
+
+// ---------------------------------------------------------------------------
 // Single validation worker thread
 // ---------------------------------------------------------------------------
 
-/// Long-lived worker that processes validation requests sequentially.
-/// When a request arrives, all queued requests are drained and only the
-/// last URI is validated — the worker being busy plus a short sleep
-/// provide natural throttling for rapid keystrokes.
-fn validation_worker(rx: Receiver<Uri>, shared: Arc<Shared>, sender: Sender<Message>) {
-    while let Ok(mut uri) = rx.recv() {
-        // Drain any queued requests, keeping only the latest URI.
-        while let Ok(newer) = rx.try_recv() {
-            uri = newer;
+/// Drain all currently queued validation URIs, deduplicating by URI while
+/// preserving order so rapid edits to the same document coalesce without
+/// dropping other open documents.
+fn drain_unique_uris(first: Uri, rx: &Receiver<Uri>) -> Vec<Uri> {
+    let mut seen = HashSet::new();
+    let mut batch = Vec::new();
+    if seen.insert(first.clone()) {
+        batch.push(first);
+    }
+    while let Ok(next) = rx.try_recv() {
+        if seen.insert(next.clone()) {
+            batch.push(next);
         }
-        validate_and_publish(&uri, &shared.state, &shared.regex_cache, &sender);
+    }
+    batch
+}
+
+/// Long-lived worker that processes validation requests sequentially.
+/// Queued requests are coalesced per unique URI so rapid keystrokes on one
+/// file throttle cleanly while multi-document bursts never drop other URIs.
+fn validation_worker(rx: Receiver<Uri>, shared: Arc<Shared>, sender: Sender<Message>) {
+    while let Ok(first) = rx.recv() {
+        let batch = drain_unique_uris(first, &rx);
+        for uri in &batch {
+            validate_and_publish(uri, &shared.state, &shared.regex_cache, &sender);
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
@@ -806,4 +849,55 @@ fn validate_and_publish(
         serde_json::to_value(params).unwrap(),
     );
     sender.send(Message::Notification(not)).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drain_unique_uris_preserves_all_documents_without_dropping() {
+        let (tx, rx) = crossbeam_channel::unbounded::<Uri>();
+        let a = Uri::from_str("file:///a.json").unwrap();
+        let b = Uri::from_str("file:///b.json").unwrap();
+        let c = Uri::from_str("file:///c.jsonc").unwrap();
+
+        tx.send(b.clone()).unwrap();
+        tx.send(a.clone()).unwrap();
+        tx.send(c.clone()).unwrap();
+        tx.send(b.clone()).unwrap();
+
+        let batch = drain_unique_uris(a.clone(), &rx);
+        assert_eq!(batch, vec![a, b, c]);
+    }
+
+    #[test]
+    fn parse_schema_associations_supports_nested_and_top_level() {
+        let nested = serde_json::json!({
+            "json": {
+                "schemas": [
+                    {
+                        "fileMatch": ["package.json"],
+                        "url": "https://json.schemastore.org/package.json"
+                    }
+                ]
+            }
+        });
+        let assocs = parse_schema_associations(&nested).unwrap();
+        assert_eq!(assocs.len(), 1);
+        assert_eq!(assocs[0].uri, "https://json.schemastore.org/package.json");
+        assert_eq!(assocs[0].file_match, vec!["package.json"]);
+
+        let top_level = serde_json::json!({
+            "schemas": [
+                {
+                    "fileMatch": ["tsconfig*.json"],
+                    "uri": "https://json.schemastore.org/tsconfig.json"
+                }
+            ]
+        });
+        let assocs2 = parse_schema_associations(&top_level).unwrap();
+        assert_eq!(assocs2.len(), 1);
+        assert_eq!(assocs2[0].uri, "https://json.schemastore.org/tsconfig.json");
+    }
 }

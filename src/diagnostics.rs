@@ -1,11 +1,12 @@
 /// Diagnostics engine: produces LSP Diagnostics from tree-sitter ERROR/MISSING
-/// nodes and detects duplicate keys in objects.
+/// nodes, detects duplicate keys in objects, and enforces strict JSON vs JSONC
+/// rules (comments and trailing commas).
 use std::collections::HashSet;
 
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 use tree_sitter::Node;
 
-use crate::document::Document;
+use crate::document::{Document, JsonMode};
 use crate::tree::{self, kinds};
 
 /// Produce all syntax diagnostics for a document.
@@ -16,18 +17,30 @@ pub fn syntax_diagnostics(doc: &Document) -> Vec<Diagnostic> {
     if root.has_error() {
         collect_errors(doc, root, &mut diags);
     }
+    if doc.mode == JsonMode::Json {
+        collect_comments(doc, root, &mut diags);
+    }
     collect_duplicate_keys(doc, root, &mut diags);
 
     diags
 }
 
-/// Recursively collect ERROR and MISSING nodes, skipping trailing commas.
-/// tree-sitter-json treats trailing commas as errors, but they are widely
-/// accepted in practice (JSONC, tsconfig, VS Code settings), so we tolerate
-/// them silently.
+/// Recursively collect ERROR and MISSING nodes.
+/// Trailing commas are tolerated in JSONC mode and reported as errors in strict JSON mode.
 fn collect_errors(doc: &Document, node: Node<'_>, diags: &mut Vec<Diagnostic>) {
     if node.is_error() {
         if is_trailing_comma_error(node, doc.source()) {
+            if doc.mode == JsonMode::Jsonc {
+                return;
+            }
+            let range = doc.range_of(node.start_byte(), node.end_byte());
+            diags.push(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::ERROR),
+                source: Some("json".into()),
+                message: "Trailing comma is not allowed in JSON.".into(),
+                ..Diagnostic::default()
+            });
             return;
         }
         // Suppress spurious closing bracket ERRORs that are artifacts of a
@@ -50,6 +63,20 @@ fn collect_errors(doc: &Document, node: Node<'_>, diags: &mut Vec<Diagnostic>) {
 
     if node.is_missing() {
         if is_trailing_comma_missing(node) {
+            if doc.mode == JsonMode::Jsonc {
+                return;
+            }
+            let range = match node.prev_sibling() {
+                Some(comma) => doc.range_of(comma.start_byte(), comma.end_byte()),
+                None => doc.range_of(node.start_byte(), node.start_byte()),
+            };
+            diags.push(Diagnostic {
+                range,
+                severity: Some(DiagnosticSeverity::ERROR),
+                source: Some("json".into()),
+                message: "Trailing comma is not allowed in JSON.".into(),
+                ..Diagnostic::default()
+            });
             return;
         }
         let range = doc.range_of(node.start_byte(), node.start_byte());
@@ -73,6 +100,29 @@ fn collect_errors(doc: &Document, node: Node<'_>, diags: &mut Vec<Diagnostic>) {
     }
 }
 
+/// Collect `comment` nodes in strict JSON mode and report them as errors.
+/// `tree-sitter-json` parses `//` and `/* */` comments as valid `comment` nodes.
+fn collect_comments(doc: &Document, node: Node<'_>, diags: &mut Vec<Diagnostic>) {
+    if node.kind() == kinds::COMMENT {
+        let range = doc.range_of(node.start_byte(), node.end_byte());
+        diags.push(Diagnostic {
+            range,
+            severity: Some(DiagnosticSeverity::ERROR),
+            source: Some("json".into()),
+            message: "Comments are not permitted in JSON.".into(),
+            ..Diagnostic::default()
+        });
+        return;
+    }
+
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == kinds::COMMENT || child.child_count() > 0 {
+            collect_comments(doc, child, diags);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Trailing comma detection
 // ---------------------------------------------------------------------------
@@ -88,12 +138,26 @@ fn is_trailing_comma_error(node: Node<'_>, source: &[u8]) -> bool {
     if comma_count != 1 || !text.iter().all(|&b| b == b',' || b.is_ascii_whitespace()) {
         return false;
     }
-    // Must be followed by a closing bracket.
-    let next_is_close = node
-        .next_sibling()
-        .is_some_and(|s| s.kind() == "}" || s.kind() == "]");
-    // Must be preceded by an actual element, not an opening bracket.
-    let prev_is_element = node.prev_sibling().is_some_and(|p| {
+    // Must be followed by a closing bracket (skipping any intervening comments).
+    let mut next = node.next_sibling();
+    while let Some(s) = next {
+        if s.kind() == kinds::COMMENT {
+            next = s.next_sibling();
+        } else {
+            break;
+        }
+    }
+    let next_is_close = next.is_some_and(|s| s.kind() == "}" || s.kind() == "]");
+    // Must be preceded by an actual element, not an opening bracket (skipping comments).
+    let mut prev = node.prev_sibling();
+    while let Some(p) = prev {
+        if p.kind() == kinds::COMMENT {
+            prev = p.prev_sibling();
+        } else {
+            break;
+        }
+    }
+    let prev_is_element = prev.is_some_and(|p| {
         matches!(
             p.kind(),
             kinds::PAIR
@@ -105,9 +169,7 @@ fn is_trailing_comma_error(node: Node<'_>, source: &[u8]) -> bool {
                 | kinds::TRUE
                 | kinds::FALSE
                 | kinds::NULL
-        ) && p.kind() != "{"
-            && p.kind() != "["
-            && p.kind() != "{"
+        )
     });
     next_is_close && prev_is_element
 }
@@ -123,16 +185,30 @@ fn is_trailing_comma_missing(node: Node<'_>) -> bool {
     if comma.kind() != "," {
         return false;
     }
-    let Some(closing) = node.next_sibling() else {
+    let mut next = node.next_sibling();
+    while let Some(s) = next {
+        if s.kind() == kinds::COMMENT {
+            next = s.next_sibling();
+        } else {
+            break;
+        }
+    }
+    let Some(closing) = next else {
         return false;
     };
     if closing.kind() != "]" {
         return false;
     }
     // The element before the comma must be a real value, not another comma or "[".
-    comma
-        .prev_sibling()
-        .is_some_and(|p| tree::is_value_node(&p))
+    let mut before_comma = comma.prev_sibling();
+    while let Some(p) = before_comma {
+        if p.kind() == kinds::COMMENT {
+            before_comma = p.prev_sibling();
+        } else {
+            break;
+        }
+    }
+    before_comma.is_some_and(|p| tree::is_value_node(&p))
 }
 
 /// Detect a closing bracket ERROR (`}` or `]`) that is an artifact of a
@@ -397,11 +473,16 @@ fn node_text<'a>(node: Node<'_>, source: &'a [u8]) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Document;
+    use crate::document::{Document, JsonMode};
     use lsp_types::DiagnosticSeverity;
 
     fn errors(src: &str) -> Vec<Diagnostic> {
-        let doc = Document::new(src.into(), 0);
+        let doc = Document::with_mode(src.into(), 0, JsonMode::Json);
+        syntax_diagnostics(&doc)
+    }
+
+    fn jsonc_errors(src: &str) -> Vec<Diagnostic> {
+        let doc = Document::with_mode(src.into(), 0, JsonMode::Jsonc);
         syntax_diagnostics(&doc)
     }
 
@@ -426,73 +507,137 @@ mod tests {
         assert!(errors("[]").is_empty());
     }
 
-    // --- Trailing commas: tolerated ---
+    // --- Trailing commas: tolerated in JSONC, rejected in strict JSON ---
 
     #[test]
     fn trailing_comma_object() {
-        assert!(errors(r#"{"a": 1,}"#).is_empty());
+        assert!(jsonc_errors(r#"{"a": 1,}"#).is_empty());
+        let json_diags = errors(r#"{"a": 1,}"#);
+        assert_eq!(json_diags.len(), 1);
+        assert_eq!(json_diags[0].severity, Some(DiagnosticSeverity::ERROR));
+        assert!(json_diags[0].message.contains("Trailing comma"));
     }
 
     #[test]
     fn trailing_comma_object_multiline() {
-        assert!(errors("{\n  \"a\": 1,\n  \"b\": 2,\n}").is_empty());
+        assert!(jsonc_errors("{\n  \"a\": 1,\n  \"b\": 2,\n}").is_empty());
+        assert!(!errors("{\n  \"a\": 1,\n  \"b\": 2,\n}").is_empty());
     }
 
     #[test]
     fn trailing_comma_array_single() {
-        assert!(errors("[1,]").is_empty());
+        assert!(jsonc_errors("[1,]").is_empty());
+        let json_diags = errors("[1,]");
+        assert_eq!(json_diags.len(), 1);
+        assert_eq!(json_diags[0].severity, Some(DiagnosticSeverity::ERROR));
+        assert!(json_diags[0].message.contains("Trailing comma"));
     }
 
     #[test]
     fn trailing_comma_array_multi() {
-        assert!(errors("[1, 2, 3,]").is_empty());
+        assert!(jsonc_errors("[1, 2, 3,]").is_empty());
+        assert!(!errors("[1, 2, 3,]").is_empty());
     }
 
     #[test]
     fn trailing_comma_array_multiline() {
-        assert!(errors("[\n  1,\n  2,\n]").is_empty());
+        assert!(jsonc_errors("[\n  1,\n  2,\n]").is_empty());
+        assert!(!errors("[\n  1,\n  2,\n]").is_empty());
     }
 
     #[test]
     fn trailing_comma_nested() {
-        assert!(errors(r#"{"a": [1,], "b": {"c": 2,},}"#).is_empty());
+        assert!(jsonc_errors(r#"{"a": [1,], "b": {"c": 2,},}"#).is_empty());
+        assert_eq!(errors(r#"{"a": [1,], "b": {"c": 2,},}"#).len(), 3);
     }
 
     #[test]
     fn trailing_comma_tsconfig_style() {
-        assert!(errors("{\n  \"compilerOptions\": {\n    \"strict\": true,\n  },\n}").is_empty());
+        assert!(
+            jsonc_errors("{\n  \"compilerOptions\": {\n    \"strict\": true,\n  },\n}").is_empty()
+        );
     }
 
     #[test]
     fn trailing_comma_with_comment() {
-        assert!(errors("{\n  // comment\n  \"a\": 1,\n}").is_empty());
+        let src = "{\n  // comment\n  \"a\": 1,\n}";
+        assert!(jsonc_errors(src).is_empty());
+
+        let json_diags = errors(src);
+        assert_eq!(json_diags.len(), 2);
+        assert!(
+            json_diags
+                .iter()
+                .all(|d| d.severity == Some(DiagnosticSeverity::ERROR))
+        );
+        assert!(json_diags.iter().any(|d| d.message.contains("Comments")));
+        assert!(
+            json_diags
+                .iter()
+                .any(|d| d.message.contains("Trailing comma"))
+        );
     }
 
-    // --- Comments: tolerated ---
+    // --- Comments: tolerated in JSONC, rejected in strict JSON ---
 
     #[test]
-    fn line_comment_tolerated() {
-        assert!(errors("{\n  // line comment\n  \"a\": 1\n}").is_empty());
+    fn line_comment_tolerated_in_jsonc_rejected_in_json() {
+        let src = "{\n  // line comment\n  \"a\": 1\n}";
+        assert!(jsonc_errors(src).is_empty());
+        let json_diags = errors(src);
+        assert_eq!(json_diags.len(), 1);
+        assert_eq!(json_diags[0].severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(json_diags[0].message, "Comments are not permitted in JSON.");
     }
 
     #[test]
-    fn block_comment_tolerated() {
-        assert!(errors("{ /* block */ \"a\": 1 }").is_empty());
+    fn block_comment_tolerated_in_jsonc_rejected_in_json() {
+        let src = "{ /* block */ \"a\": 1 }";
+        assert!(jsonc_errors(src).is_empty());
+        let json_diags = errors(src);
+        assert_eq!(json_diags.len(), 1);
+        assert_eq!(json_diags[0].severity, Some(DiagnosticSeverity::ERROR));
+        assert_eq!(json_diags[0].message, "Comments are not permitted in JSON.");
     }
 
-    // --- Double/leading commas: NOT tolerated ---
+    #[test]
+    fn same_doc_with_comments_and_trailing_commas_differs_by_mode() {
+        let src = r#"{
+  // top-level comment
+  "items": [
+    /* inline */ 1,
+    2,
+  ],
+}"#;
+        assert!(jsonc_errors(src).is_empty());
+        let json_diags = errors(src);
+        let comment_count = json_diags
+            .iter()
+            .filter(|d| d.message.contains("Comments are not permitted"))
+            .count();
+        let trailing_count = json_diags
+            .iter()
+            .filter(|d| d.message.contains("Trailing comma"))
+            .count();
+        assert_eq!(comment_count, 2);
+        assert_eq!(trailing_count, 2);
+    }
+
+    // --- Double/leading commas: NOT tolerated in either mode ---
 
     #[test]
     fn double_comma_not_tolerated() {
         let msgs = error_messages(r#"{"a": 1,,}"#);
         assert!(!msgs.is_empty());
         assert!(msgs.iter().any(|m| m.contains("comma")));
+        assert!(!jsonc_errors(r#"{"a": 1,,}"#).is_empty());
     }
 
     #[test]
     fn leading_comma_not_tolerated() {
         let msgs = error_messages("{,}");
         assert!(!msgs.is_empty());
+        assert!(!jsonc_errors("{,}").is_empty());
     }
 
     // --- Descriptive error messages ---

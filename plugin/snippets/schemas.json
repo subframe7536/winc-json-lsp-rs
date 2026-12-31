@@ -1,0 +1,32 @@
+{
+  "JSON Schema property": {
+    "prefix": "$schema",
+    "body": "\"\\$schema\": \"${1:https://json.schemastore.org/}\"$0",
+    "description": "Insert a $schema reference"
+  },
+  "Schema: package.json": {
+    "prefix": "schema-package",
+    "body": "\"\\$schema\": \"https://json.schemastore.org/package.json\"$0",
+    "description": "SchemaStore schema for package.json"
+  },
+  "Schema: tsconfig.json": {
+    "prefix": "schema-tsconfig",
+    "body": "\"\\$schema\": \"https://json.schemastore.org/tsconfig.json\"$0",
+    "description": "SchemaStore schema for tsconfig.json"
+  },
+  "Schema: jsconfig.json": {
+    "prefix": "schema-jsconfig",
+    "body": "\"\\$schema\": \"https://json.schemastore.org/jsconfig.json\"$0",
+    "description": "SchemaStore schema for jsconfig.json"
+  },
+  "Schema: Winc plugin.json": {
+    "prefix": "schema-winc-plugin",
+    "body": "\"\\$schema\": \"https://winc.si/schema/plugin.schema.json\"$0",
+    "description": "Official Winc declarative plugin manifest schema"
+  },
+  "Schema: Relative local file": {
+    "prefix": "schema-local",
+    "body": "\"\\$schema\": \"./${1:schema.json}\"$0",
+    "description": "Reference a local JSON Schema using a relative path"
+  }
+}

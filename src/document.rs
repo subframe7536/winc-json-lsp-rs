@@ -2,6 +2,7 @@
 ///
 /// Each open document maintains:
 /// - The current source text
+/// - Its language mode (strict JSON vs JSONC)
 /// - A line index for fast offset <-> position conversion
 /// - A tree-sitter `Tree` that is incrementally updated on edits
 /// - A per-document `JsonParser` instance
@@ -12,6 +13,27 @@ use lsp_types::{Position, Range, Uri};
 use tree_sitter::Tree;
 
 use crate::tree::{FieldIds, JsonParser, KindIds};
+
+/// Whether a document is validated as strict JSON or JSON with Comments (JSONC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JsonMode {
+    #[default]
+    Json,
+    Jsonc,
+}
+
+impl JsonMode {
+    /// Determine mode from LSP `TextDocumentItem.language_id`.
+    /// `"jsonc"` enables JSONC mode; all other values (e.g. `"json"`) use strict JSON mode.
+    #[inline]
+    pub fn from_language_id(language_id: &str) -> Self {
+        if language_id.eq_ignore_ascii_case("jsonc") {
+            JsonMode::Jsonc
+        } else {
+            JsonMode::Json
+        }
+    }
+}
 
 /// Convert a byte offset to a tree-sitter `Point` using a `LineIndex` (O(log n)).
 #[inline]
@@ -60,6 +82,7 @@ fn from_lsp_position(index: &LineIndex, pos: Position) -> line_index::TextSize {
 pub struct Document {
     pub text: String,
     pub version: i32,
+    pub mode: JsonMode,
     pub line_index: LineIndex,
     pub tree: Tree,
     is_ascii: bool,
@@ -68,6 +91,10 @@ pub struct Document {
 
 impl Document {
     pub fn new(text: String, version: i32) -> Self {
+        Self::with_mode(text, version, JsonMode::Json)
+    }
+
+    pub fn with_mode(text: String, version: i32, mode: JsonMode) -> Self {
         let mut parser = JsonParser::new();
         let tree = parser
             .parse(&text)
@@ -78,6 +105,7 @@ impl Document {
         Document {
             text,
             version,
+            mode,
             line_index,
             tree,
             is_ascii,
@@ -234,8 +262,9 @@ impl DocumentStore {
         }
     }
 
-    pub fn open(&mut self, uri: Uri, text: String, version: i32) {
-        self.docs.insert(uri, Document::new(text, version));
+    pub fn open(&mut self, uri: Uri, text: String, version: i32, language_id: &str) {
+        let mode = JsonMode::from_language_id(language_id);
+        self.docs.insert(uri, Document::with_mode(text, version, mode));
     }
 
     pub fn close(&mut self, uri: &Uri) {
@@ -264,6 +293,14 @@ impl Default for DocumentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_mode_from_language_id() {
+        assert_eq!(JsonMode::from_language_id("jsonc"), JsonMode::Jsonc);
+        assert_eq!(JsonMode::from_language_id("JSONC"), JsonMode::Jsonc);
+        assert_eq!(JsonMode::from_language_id("json"), JsonMode::Json);
+        assert_eq!(JsonMode::from_language_id(""), JsonMode::Json);
+    }
 
     #[test]
     fn position_roundtrip() {
